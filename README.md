@@ -8,7 +8,7 @@ Prof. Jonathan Thomas Elliott
 
 ## Overview
 
-The Pulse Dye Densitometer Recorder is a real-time photoplethysmography (PPG) acquisition and analysis tool designed to work with the custom Arduino-based Pulse Dye Densitometer hardware. It displays live IR and RED pleth waveforms, estimates heart rate, extracts beat-by-beat AC amplitudes, and saves timestamped recordings to CSV for offline analysis.
+The Pulse Dye Densitometer Recorder is a real-time photoplethysmography (PPG) acquisition and analysis tool designed to work with the custom Arduino-based Pulse Dye Densitometer hardware. It displays live IR and RED pleth waveforms, estimates heart rate, computes the pulse-oximetry ratio-of-ratios, and during a recording converts that ratio into an ICG concentration curve. Each session is saved both as a full per-sample CSV and as a compact arterial input function (AIF) file for downstream kinetic analysis.
 
 ---
 
@@ -64,7 +64,7 @@ On launch, a splash screen is displayed for approximately 3 seconds while the ap
 │                                                                 │
 │         TOP PLOT — Live IR + RED Pleth Waveform                 │
 │                                                                 │
-│       BOTTOM PLOT — Beat-by-Beat AC Amplitude & IR/RED Ratio    │
+│       BOTTOM PLOT — AC Amplitude & R  (→ Δ[ICG] when recording) │
 ├─────────────────────────────────────────────────────────────────┤
 │  [ Record ]   [ Stop ]                                          │
 └─────────────────────────────────────────────────────────────────┘
@@ -72,30 +72,34 @@ On launch, a splash screen is displayed for approximately 3 seconds while the ap
 
 ### Metadata Fields
 
-Fill in the fields at the top of the window **before pressing Record**. These values are written into the CSV header and the final metadata snapshot at the end of every recording.
+Fill in the fields at the top of the window **before pressing Record**. These values are written into the CSV header and the final metadata snapshot at the end of every recording. The **tHb (g/dL)** field is also used to convert the optical ratio into ICG concentration (see below).
 
 | Field | Description |
 |-------|-------------|
 | SaO2 (%) | Arterial oxygen saturation at time of recording |
-| tHb (g/dL) | Total haemoglobin concentration |
+| tHb (g/dL) | Total haemoglobin concentration (used for the ICG conversion; defaults to 15.0 g/dL if left blank) |
 | Patient ID | Patient or subject identifier |
 | Injection ID | Dye injection identifier or run number |
 | Notes | Any free-text notes for the session |
 
 ### Recording a Session
 
-1. Fill in the metadata fields.
-2. Click **Record**. The button will change to **● REC** and grey out. The Stop button will become active.
+1. Fill in the metadata fields. Plan to begin recording with a short pre-injection baseline period **before** administering dye.
+2. Click **Record**. The button changes to **● REC** and is disabled; the **Stop** button becomes active.
 3. The filename being recorded is shown in the centre of the window.
-4. Click **Stop** when the session is complete. The Record button re-enables and a confirmation message appears in the bottom-right corner: `✔ <filename> saved successfully.`
+4. Administer the dye once a stable baseline is established.
+5. Click **Stop** when the session is complete. The Record button re-enables and a confirmation message appears in the bottom-right corner: `✔ <filename> saved successfully.`
 
-Files are saved automatically to the same directory as the executable, with names in the format:
+The **Stop** button is disabled until a recording is in progress, and the **Record** button is disabled while recording, to prevent accidental double-starts.
+
+Each session produces **two files**, saved automatically to the same directory as the executable and sharing a common timestamp:
 
 ```
-ppg_<PatientID>_<InjectionID>_YYYYMMDD_HHMMSS.csv
+ppg_<PatientID>_<InjectionID>_YYYYMMDD_HHMMSS.csv   (full per-sample data)
+aif_<PatientID>_<InjectionID>_YYYYMMDD_HHMMSS.csv   (arterial input function)
 ```
 
-If Patient ID or Injection ID fields are left blank they are omitted from the filename.
+If Patient ID or Injection ID fields are left blank they are omitted from the filenames.
 
 ---
 
@@ -103,7 +107,7 @@ If Patient ID or Injection ID fields are left blank they are omitted from the fi
 
 ### Heart Rate
 
-Heart rate is estimated continuously from the IR channel using a bandpass filter (0.5–3.5 Hz) and peak detection. The BPM readout and signal quality indicator update approximately every 0.5 seconds. Signal quality is shown as:
+Heart rate is estimated continuously from the IR channel using a bandpass filter (0.5–3.5 Hz) and a two-stage adaptive peak detector. An initial pass estimates the beat interval, and a second pass enforces a minimum peak spacing scaled to that interval, which reliably rejects the dicrotic notch (preventing it from being miscounted as a second beat). The BPM readout and signal quality indicator update approximately every 0.5 seconds. Signal quality is shown as:
 
 | Indicator | Meaning |
 |-----------|---------|
@@ -115,19 +119,45 @@ Heart rate is estimated continuously from the IR channel using a bandpass filter
 
 ### Top Plot — Pleth Waveform
 
-Displays a 10-second rolling window of the raw IR (dark red) and RED (red) signals in millivolts, with detected systolic peaks overlaid as green markers.
+Displays a 10-second rolling window of the IR (dark red) and RED (red) signals in millivolts, with detected systolic peaks overlaid as green markers. The IR and RED channels are drawn on **independent y-axes** so each is scaled to fill the plot, making dye-induced amplitude changes easy to see on both channels regardless of their relative magnitudes.
 
-### Bottom Plot — AC Amplitude & Ratio
+### Bottom Plot
 
-Displays beat-by-beat AC amplitude for both the IR and RED channels, and the IR/RED amplitude ratio. The adaptive bandpass filter used to extract AC amplitude is centred on the detected heart rate frequency (±1.0 Hz). The current filter range is shown above the plots.
+**When not recording**, the bottom plot displays the beat-by-beat AC amplitude for both the IR and RED channels along with the ratio-of-ratios **R** on a secondary axis. The adaptive bandpass filter used to extract AC amplitude is centred on the detected heart rate frequency (±1.0 Hz); the current filter range is shown above the plots.
+
+**When recording**, the bottom plot switches to a single, clean **ICG concentration** trace (Δ[ICG] in mM) on the primary axis. The AC amplitude traces and the secondary ratio axis are hidden for clarity. The time origin is anchored to the moment Record was pressed, and the axis expands over the course of the session so the entire dilution curve remains visible. The plot reverts to the AC + R view automatically when recording stops.
 
 ---
 
-## Output CSV Format
+## Ratio-of-Ratios and ICG Concentration
 
-Each recording is a plain-text CSV file with a metadata header followed by one row per sample.
+The IR/RED ratio is computed as the standard pulse-oximetry ratio-of-ratios:
 
-### Header (lines beginning with `#`)
+```
+R = (AC_IR / DC_IR) / (AC_RED / DC_RED)
+```
+
+where AC is the peak-to-valley amplitude of the bandpassed beat and DC is the mean signal level over that beat.
+
+During a recording, a baseline value of `R` is automatically captured as the **median of the first three valid beats** after Record is pressed. The displayed and exported ICG concentration is then the baseline-relative change:
+
+```
+Δ[ICG] (mM) = (R − R_baseline) × [Hb] (g/dL) × 0.6206
+```
+
+`[Hb]` is taken from the **tHb (g/dL)** metadata field. If that field is blank or invalid, a default of **15.0 g/dL** is used. The ICG y-axis auto-scales to fit the data, bounded to a minimum of −0.25 mM and a maximum of 40 mM.
+
+> The ICG conversion requires at least three detected beats after Record is pressed before the baseline is established. Recording a short pre-injection baseline before administering dye satisfies this automatically.
+
+---
+
+## Output Files
+
+### `ppg_*.csv` — full per-sample recording
+
+A plain-text CSV file with a metadata header followed by one row per sample.
+
+**Header (lines beginning with `#`)**
 
 ```
 # PPG Recording
@@ -146,7 +176,7 @@ Each recording is a plain-text CSV file with a metadata header followed by one r
 
 A second metadata snapshot is appended at the end of the file when recording stops, capturing any field values that may have been updated during the session.
 
-### Data Columns
+**Data Columns**
 
 | Column | Description |
 |--------|-------------|
@@ -162,7 +192,28 @@ A second metadata snapshot is appended at the end of the file when recording sto
 | `HR_bpm` | Estimated heart rate at time of sample (BPM) |
 | `AC_IR_mV` | Most recent IR beat AC amplitude (mV) |
 | `AC_RED_mV` | Most recent RED beat AC amplitude (mV) |
-| `Ratio_IR_RED` | Most recent IR/RED AC amplitude ratio |
+| `R_ratio_of_ratios` | Most recent ratio-of-ratios value, `(AC/DC)_IR / (AC/DC)_RED` |
+
+> **Note for existing analysis scripts:** the final column was previously named `Ratio_IR_RED` and held a simple `AC_IR / AC_RED` ratio. It is now `R_ratio_of_ratios` and holds the perfusion-normalized ratio-of-ratios. Scripts that read this column by name should be updated.
+
+### `aif_*.csv` — arterial input function
+
+A compact file containing the baseline-relative ICG concentration curve, intended for downstream pharmacokinetic / indicator-dilution analysis.
+
+```
+SaO2,<value>
+[Hb] (g/dL),<value used>
+time_s,ICG_mM
+0.0000,0.000000
+0.8123,0.014300
+...
+```
+
+- Row 1: SaO2 metadata value
+- Row 2: the [Hb] value actually used for the conversion (the entered value, or 15.0 if defaulted)
+- Row 3 onward: `time_s, ICG_mM`, with time measured **relative to when Record was pressed**
+
+AIF points are captured at full beat-by-beat resolution, independent of any on-screen display compression, so the saved curve is not degraded by the live view.
 
 ### Signal Scaling
 
@@ -184,10 +235,13 @@ raw_counts = float_value × 1747627
 ## Troubleshooting
 
 **"No Device Detected" dialog appears on startup**
-Ensure the device is connected via USB and that the correct firmware is loaded. Try a different USB cable or port. Check Device Manager to confirm the device appears as a COM port.
+Ensure the device is connected via USB and that the correct firmware is loaded. Try a different USB cable or port. Check Device Manager to confirm the device appears as a COM port. The application exits cleanly after this dialog — reconnect the hardware and relaunch.
 
 **Heart rate reads "--" or signal quality stays at "Searching…"**
 Allow 8–10 seconds for the heart rate algorithm to acquire a lock. Ensure the sensor is properly positioned and the subject is relatively still. The algorithm requires a minimum sampling rate of 10 Hz and at least 20 samples in the analysis window.
+
+**ICG trace does not appear after pressing Record**
+The ICG conversion needs at least three detected beats to establish the baseline. During the first few seconds after Record, before the baseline is set, the bottom plot continues to show the AC + R view. Allow a brief baseline period before administering dye.
 
 **Windows Defender or antivirus blocks the .exe**
 This is a false positive common with PyInstaller-built executables. Add an exception for the file in your antivirus software, or contact your IT department if you are on a managed system.
@@ -209,6 +263,9 @@ Ensure you press Record before the session begins. The application only writes d
 | HR detection range | 30–220 BPM |
 | HR bandpass | 0.5–3.5 Hz |
 | AC extraction bandpass | HR ± 1.0 Hz |
+| ICG conversion | Δ[ICG] (mM) = (R − baseline) × [Hb] × 0.6206 |
+| Default [Hb] | 15.0 g/dL (if tHb field blank) |
+| ICG axis bounds | −0.25 to 40 mM |
 
 ---
 
@@ -216,6 +273,7 @@ Ensure you press Record before the session begins. The application only writes d
 
 | Version | Notes |
 |---------|-------|
+| v2.0.0 | ICG concentration display and AIF export; ratio-of-ratios calculation; recording-relative compressed display; two-stage adaptive heart-rate detection; independent IR/RED axes; recording-control state handling; multiple stability and shutdown fixes |
 | v1.0.0 | Initial release |
 
 ---
