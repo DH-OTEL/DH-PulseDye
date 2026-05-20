@@ -251,6 +251,99 @@ Ensure you press Record before the session begins. The application only writes d
 
 ---
 
+## PulseDye Diagnostic Tool
+
+`pulsedye_diagnostic.exe` is a standalone Windows utility for diagnosing
+issues with the Pulse Dye Densitometer hardware (ProtoCentral AFE44xx +
+Arduino). Run it when the main recorder won't show a waveform or when
+you need to report a hardware problem to engineering.
+
+### Usage
+Double-click `pulsedye_diagnostic.exe`, or from a command prompt:
+pulsedye_diagnostic.exe              # auto-detect COM port
+pulsedye_diagnostic.exe COM3         # specify port explicitly
+
+
+A console window will open and display progress as the diagnostic runs.
+When finished (~20 seconds), a popup dialog appears with the full report
+and a **Copy to Clipboard** button.
+
+### What it checks
+
+The tool runs nine diagnostic sections in sequence:
+
+| # | Section | Purpose |
+|---|---------|---------|
+| 1 | Port Scan | Lists every COM port with VID/PID and description |
+| 2 | Board Identity | Identifies the Arduino model from a 25-entry VID/PID lookup table (Uno R3, R4 Minima/WiFi, Mega, Nano variants, common clone chips) |
+| 3 | Firmware Fingerprint | Resets the device and captures boot output (init messages, version strings, AFE init status, errors) |
+| 4 | Raw Bytes | Hex + ASCII dump of post-handshake serial traffic |
+| 5 | Line Decode | Tags the first 60 decoded lines as text/status, 4-column candidate, or malformed |
+| 6 | Parse Attempt | Token extraction with format detection (integer raw ADC vs float scaled) |
+| 7 | Statistics | Per-column mean, std, range; saturation check; column convention verdict |
+| 8 | Signal Quality Classifier | Classifies the signal as NORMAL PULSE, FLATLINE, SATURATION, HIGH-FREQ NOISE, or SIGNAL PRESENT |
+| 9 | Pipeline Trace | Shows the exact mV values that would reach the recorder's plotter |
+
+### Auto-detection
+
+The tool transparently handles both hardware revisions without any
+configuration:
+
+- **Baud rate** — probes 115200, 230400, 57600, 9600 in sequence
+- **Numeric format** — INT (raw ADC) vs FLOAT (scaled)
+- **Column convention** — IR-first vs RED-first
+- **AFE settling** — discards the first ~1 second after init since
+  the AFE4490 LED driver and transimpedance amplifier need time to
+  stabilise before producing valid samples
+
+### Signal classification
+
+The classifier runs five tests in strict order, each terminal:
+
+1. **SATURATION** — Absolute photodetector channel pinned at the ADC
+   rail. Caused by ambient light flooding the detector, bright surfaces,
+   poor finger contact, or excessive LED drive current.
+2. **FLATLINE** — Sensor not connected, or no finger present.
+3. **HIGH-FREQ NOISE** — Defective connector pins (known QC issue with
+   the NK7 → DB9 adapter) or unseated probe cable.
+4. **NORMAL PULSE** — Healthy waveform: dominant frequency in 30–220
+   BPM band, ≥50% of spectral power in that band, ≥0.3% modulation
+   depth (real PPG is typically 0.3–5% of DC).
+5. **SIGNAL PRESENT — NO CLEAR PULSE** — Signal varies but pattern is
+   ambiguous; usually means poor finger placement.
+
+### Results dialog
+
+When the diagnostic completes, a window opens with:
+
+- Colour-coded verdict banner (green for healthy, yellow for fixable
+  issues, red for hardware problems)
+- Full scrollable diagnostic log
+- **Copy to Clipboard** button (turns into "✓ Copied!" for confirmation)
+- Instructions to email the output to the engineering team.
+- OK button (Enter or Escape also dismisses)
+
+### Reporting issues
+
+If the diagnostic identifies a problem you cannot resolve:
+
+1. Click **Copy to Clipboard** in the results dialog
+2. Paste the full output into an email
+3. Send to engineering team at OTEL
+4. Include a brief description of what you were trying to do and any
+   relevant context (sensor type, recent changes, etc.)
+
+The diagnostic output contains everything the engineering team needs
+to identify the issue: hardware ID, firmware behaviour, serial format,
+column convention, signal statistics, and the classifier's verdict.
+
+### Log file
+
+A copy of the most recent diagnostic output is also written to
+`pulsedye_error_log.txt` in the same folder as the executable.
+
+---
+
 ## Signal Specifications
 
 | Parameter | Value |
